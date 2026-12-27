@@ -4,6 +4,7 @@ import Groq from 'groq-sdk';
 import ExpenseModel from '../models/Expense';
 import UserModel from '../models/User';
 import { protect, AuthRequest } from '../middleware/auth';
+import { enforceQuota } from '../utils/usageLimit';
 
 const router = Router();
 router.use(protect);
@@ -74,6 +75,8 @@ router.post(
       res.status(400).json({ errors: errors.array() });
       return;
     }
+
+    if (!(await enforceQuota(res, 'aiAssistant', req.userId))) return;
 
     const { message } = req.body as { message: string };
 

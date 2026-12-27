@@ -4,6 +4,7 @@ import { parse } from 'csv-parse/sync';
 import Anthropic from '@anthropic-ai/sdk';
 import ExpenseModel from '../models/Expense';
 import { protect, AuthRequest } from '../middleware/auth';
+import { enforceQuota } from '../utils/usageLimit';
 
 const router = Router();
 router.use(protect);
@@ -19,6 +20,9 @@ const upload = multer({
     }
   },
 });
+
+const MAX_IMPORT_ROWS = 5000;
+const DEDUPE_CHUNK_SIZE = 500;
 
 function parseAmount(raw: string): number | null {
   const cleaned = raw.replace(/[,$\s]/g, '');
@@ -50,11 +54,18 @@ router.post('/expenses', upload.single('file'), async (req: AuthRequest, res: Re
     return;
   }
 
+  const maxRows = Number(process.env.IMPORT_MAX_ROWS) > 0 ? Number(process.env.IMPORT_MAX_ROWS) : MAX_IMPORT_ROWS;
+  if (rows.length > maxRows) {
+    res.status(400).json({ error: `Too many rows. Maximum is ${maxRows} per import.`, message: `Too many rows. Maximum is ${maxRows} per import.` });
+    return;
+  }
+
   const owner = req.userId!;
   let imported = 0;
   let skipped = 0;
   const errors: { row: number; reason: string }[] = [];
   const toInsert: object[] = [];
+  const candidates: { date: Date; description: string; amount: number; doc: object }[] = [];
 
   // Normalise header names to lowercase
   const normalize = (r: Record<string, string>): Record<string, string> => {
@@ -105,29 +116,52 @@ router.post('/expenses', upload.single('file'), async (req: AuthRequest, res: Re
       type = amount >= 0 ? 'income' : 'expense';
     }
 
-    // Duplicate detection: same owner + date + description + amount
-    const exists = await ExpenseModel.exists({
-      owner,
-      date: { $gte: new Date(date.getTime() - 1000), $lte: new Date(date.getTime() + 1000) },
-      description: descRaw,
-      amount: absAmount,
-    });
-
-    if (exists) {
-      skipped++;
-      continue;
-    }
-
-    toInsert.push({
-      owner,
+    candidates.push({
       date,
       description: descRaw,
       amount: absAmount,
-      type,
-      category: categoryRaw || 'Other',
-      notes: notesRaw || undefined,
+      doc: {
+        owner,
+        date,
+        description: descRaw,
+        amount: absAmount,
+        type,
+        category: categoryRaw || 'Other',
+        notes: notesRaw || undefined,
+      },
     });
-    imported++;
+  }
+
+  // Duplicate detection (same owner + date within 1s + description + amount):
+  // one query per chunk instead of one per row.
+  for (let start = 0; start < candidates.length; start += DEDUPE_CHUNK_SIZE) {
+    const chunk = candidates.slice(start, start + DEDUPE_CHUNK_SIZE);
+    const times = chunk.map((c) => c.date.getTime());
+    const existing = await ExpenseModel.find({
+      owner,
+      date: { $gte: new Date(Math.min(...times) - 1000), $lte: new Date(Math.max(...times) + 1000) },
+      description: { $in: Array.from(new Set(chunk.map((c) => c.description))) },
+      amount: { $in: Array.from(new Set(chunk.map((c) => c.amount))) },
+    }).select('date description amount').lean();
+
+    const byKey = new Map<string, number[]>();
+    for (const e of existing) {
+      if (!e.date) continue;
+      const key = `${e.description ?? ''}\u0000${e.amount}`;
+      const list = byKey.get(key) ?? [];
+      list.push(new Date(e.date).getTime());
+      byKey.set(key, list);
+    }
+
+    for (const c of chunk) {
+      const dupes = byKey.get(`${c.description}\u0000${c.amount}`);
+      if (dupes && dupes.some((t) => Math.abs(t - c.date.getTime()) <= 1000)) {
+        skipped++;
+      } else {
+        toInsert.push(c.doc);
+        imported++;
+      }
+    }
   }
 
   if (toInsert.length > 0) {
@@ -344,6 +378,8 @@ router.post('/statement', statementUpload.single('file'), async (req: AuthReques
     return;
   }
 
+  if (!(await enforceQuota(res, 'statementScan', req.userId))) return;
+
   try {
     const extracted = await extractTransactionsFromFile(req.file.buffer, req.file.mimetype);
     const { matched, missing, discrepancies } = await reconcile(req.userId!, extracted);
@@ -355,15 +391,42 @@ router.post('/statement', statementUpload.single('file'), async (req: AuthReques
 });
 
 // POST /api/import/statement/apply — create missing transactions
+const MAX_APPLY_ROWS = 500;
+
+function parseApplyRow(raw: unknown): StatementTxn | null {
+  if (typeof raw !== 'object' || raw === null) return null;
+  const t = raw as Record<string, unknown>;
+  if (typeof t.date !== 'string' || Number.isNaN(new Date(t.date).getTime())) return null;
+  if (typeof t.description !== 'string' || t.description.length > 200) return null;
+  if (typeof t.amount !== 'number' || !Number.isFinite(t.amount) || t.amount <= 0) return null;
+  if (t.type !== 'income' && t.type !== 'expense') return null;
+  return { date: t.date, description: t.description.replace(/[\u0000-\u001F\u007F-\u009F]/g, ' ').trim(), amount: t.amount, type: t.type };
+}
+
+// POST /api/import/statement/apply — create missing transactions
 router.post('/statement/apply', async (req: AuthRequest, res: Response): Promise<void> => {
-  const transactions = req.body.transactions as StatementTxn[] | undefined;
+  const transactions = (req.body as { transactions?: unknown })?.transactions;
   if (!Array.isArray(transactions) || transactions.length === 0) {
     res.status(400).json({ error: 'No transactions provided' });
     return;
   }
+  if (transactions.length > MAX_APPLY_ROWS) {
+    res.status(400).json({ error: `Too many transactions. Maximum is ${MAX_APPLY_ROWS}.` });
+    return;
+  }
+
+  const parsed: StatementTxn[] = [];
+  for (let i = 0; i < transactions.length; i++) {
+    const row = parseApplyRow(transactions[i]);
+    if (!row) {
+      res.status(400).json({ error: `Invalid transaction at index ${i}` });
+      return;
+    }
+    parsed.push(row);
+  }
 
   try {
-    const toInsert = transactions.map((t) => ({
+    const toInsert = parsed.map((t) => ({
       owner: req.userId!,
       date: new Date(t.date),
       description: t.description,
@@ -375,6 +438,7 @@ router.post('/statement/apply', async (req: AuthRequest, res: Response): Promise
     await ExpenseModel.insertMany(toInsert);
     res.json({ imported: toInsert.length });
   } catch (err) {
+    console.error('import.ts:apply failed:', err);
     res.status(500).json({ error: 'Failed to import transactions' });
   }
 });

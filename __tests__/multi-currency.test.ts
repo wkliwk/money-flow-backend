@@ -47,7 +47,7 @@ describe('Expense model currency fields', () => {
 
   it('defaults currency to user baseCurrency when user exists', async () => {
     const userId = new mongoose.Types.ObjectId().toString();
-    await UserModel.create({ _id: userId, email: 'hk@example.com', password: 'pass123', baseCurrency: 'HKD' });
+    await UserModel.create({ _id: userId, email: 'hk@example.com', password: 'pass12345', baseCurrency: 'HKD' });
     const token = jwt.sign({ userId }, 'test-secret');
 
     const res = await request(app)
@@ -256,7 +256,7 @@ describe('PATCH /api/users/profile', () => {
 
   beforeEach(async () => {
     userId2 = new mongoose.Types.ObjectId().toString();
-    await UserModel.create({ _id: userId2, email: 'profile@example.com', password: 'pass123' });
+    await UserModel.create({ _id: userId2, email: 'profile@example.com', password: 'pass12345' });
     token2 = jwt.sign({ userId: userId2 }, 'test-secret');
   });
 
@@ -296,7 +296,7 @@ describe('GET /api/reports/budget-summary — currency conversion', () => {
     await UserModel.create({
       _id: userId3,
       email: 'summary@example.com',
-      password: 'pass123',
+      password: 'pass12345',
       baseCurrency: 'USD',
       budgets: [{ category: 'Food', limit: 500, alert_threshold: 0.9, enable_alerts: false }],
     });
@@ -357,7 +357,7 @@ describe('GET /api/reports/monthly — currency conversion', () => {
 
   beforeEach(async () => {
     userId4 = new mongoose.Types.ObjectId().toString();
-    await UserModel.create({ _id: userId4, email: 'monthly@example.com', password: 'pass123', baseCurrency: 'USD' });
+    await UserModel.create({ _id: userId4, email: 'monthly@example.com', password: 'pass12345', baseCurrency: 'USD' });
     token4 = jwt.sign({ userId: userId4 }, 'test-secret');
     await ExchangeRateModel.create({
       base: 'USD',

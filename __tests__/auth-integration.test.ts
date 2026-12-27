@@ -72,17 +72,17 @@ describe('POST /auth/register', () => {
     expect(res.status).toBe(400);
   });
 
-  it('rejects password with exactly 5 characters (boundary)', async () => {
+  it('rejects password with exactly 7 characters (boundary)', async () => {
     const res = await request(app)
       .post('/auth/register')
-      .send({ email: 'test@example.com', password: '12345' });
+      .send({ email: 'test@example.com', password: '1234567' });
     expect(res.status).toBe(400);
   });
 
-  it('accepts password with exactly 6 characters (boundary)', async () => {
+  it('accepts password with exactly 8 characters (boundary)', async () => {
     const res = await request(app)
       .post('/auth/register')
-      .send({ email: 'sixchar@example.com', password: '123456' });
+      .send({ email: 'sixchar@example.com', password: '12345678' });
     expect(res.status).toBe(201);
   });
 });

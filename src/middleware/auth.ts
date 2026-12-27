@@ -1,11 +1,12 @@
 import { Request, Response, NextFunction } from 'express';
-import jwt from 'jsonwebtoken';
+import { verifyAuthToken } from '../config/jwtConfig';
+import { isTokenVersionCurrent } from '../utils/tokenVersion';
 
 export interface AuthRequest extends Request {
   userId?: string;
 }
 
-export const protect = (req: AuthRequest, res: Response, next: NextFunction): void => {
+export const protect = async (req: AuthRequest, res: Response, next: NextFunction): Promise<void> => {
   const authHeader = req.headers.authorization;
 
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
@@ -15,11 +16,25 @@ export const protect = (req: AuthRequest, res: Response, next: NextFunction): vo
 
   const token = authHeader.split(' ')[1];
 
+  let decoded: { userId: string; tv?: number };
   try {
-    const decoded = jwt.verify(token, process.env.JWT_SECRET as string) as { userId: string };
-    req.userId = decoded.userId;
-    next();
+    decoded = verifyAuthToken(token);
   } catch {
     res.status(401).json({ error: 'Invalid or expired token' });
+    return;
   }
+
+  try {
+    if (!(await isTokenVersionCurrent(decoded.userId, decoded.tv))) {
+      res.status(401).json({ error: 'Invalid or expired token' });
+      return;
+    }
+  } catch (err) {
+    console.error('auth middleware token version check failed:', err);
+    res.status(503).json({ error: 'Service temporarily unavailable' });
+    return;
+  }
+
+  req.userId = decoded.userId;
+  next();
 };

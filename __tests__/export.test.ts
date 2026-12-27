@@ -74,7 +74,10 @@ describe('GET /api/export/csv', () => {
   });
 
   it('escapes commas, quotes, and newlines in CSV cells', async () => {
-    await createExpense({
+    // Inserted directly: the API now strips newlines, but legacy rows may contain them
+    await ExpenseModel.create({
+      ...basePayload,
+      owner: TEST_USER_ID,
       description: 'He said "hi", ok\nline2',
       participants: ['Alice', 'Bob'],
     });

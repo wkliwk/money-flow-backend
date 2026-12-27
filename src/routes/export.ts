@@ -3,6 +3,7 @@ import PDFDocument from 'pdfkit';
 import ExpenseModel from '../models/Expense';
 import { PAYMENT_METHODS } from '../models/Expense';
 import { protect, AuthRequest } from '../middleware/auth';
+import { csvSafe } from '../utils/csvSafe';
 
 const router = Router();
 
@@ -90,7 +91,8 @@ function formatDate(raw: string | Date | undefined): string {
   return new Date(raw).toISOString().split('T')[0];
 }
 
-function escapeCSVCell(value: string): string {
+function escapeCSVCell(raw: string): string {
+  const value = csvSafe(raw);
   if (value.includes(',') || value.includes('\n') || value.includes('"')) {
     return `"${value.replace(/"/g, '""')}"`;
   }

@@ -7,6 +7,7 @@ import UserModel from '../models/User';
 import TagModel from '../models/Tag';
 import { protect, AuthRequest } from '../middleware/auth';
 import { checkAndQueueBudgetAlerts } from '../utils/alerts';
+import { textFieldValidation } from '../utils/textFieldValidation';
 
 const router = Router();
 
@@ -75,6 +76,7 @@ const expenseValidation = [
   exchangeRateValidation,
   participantsValidation,
   paymentMethodValidation,
+  ...textFieldValidation,
 ];
 
 // GET /api/expenses/last-amounts — map of item/description → most recent amount

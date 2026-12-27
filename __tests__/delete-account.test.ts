@@ -15,6 +15,9 @@ import { WeeklyPulseModel } from '../src/models/WeeklyPulse';
 import AlertModel from '../src/models/Alert';
 import ItemPriceModel from '../src/models/ItemPrice';
 import UserModel from '../src/models/User';
+import TagModel from '../src/models/Tag';
+import ContactModel from '../src/models/Contact';
+import jwt from 'jsonwebtoken';
 
 let mongod: MongoMemoryServer;
 
@@ -159,5 +162,94 @@ describe('DELETE /auth/account', () => {
       .send({ email: 'gone@example.com', password: 'password123' });
 
     expect(loginRes.status).toBe(401);
+  });
+
+  it('deletes Tag and Contact data', async () => {
+    const { token, userId } = await registerAndLogin('tags@example.com', 'password123');
+    const other = await registerAndLogin('tags-other@example.com', 'password123');
+    await TagModel.create({ owner: userId, name: 'holiday' });
+    await ContactModel.create({ userId, name: 'Friend A' });
+    await TagModel.create({ owner: other.userId, name: 'holiday' });
+    await ContactModel.create({ userId: other.userId, name: 'Friend B' });
+
+    const res = await request(app)
+      .delete('/auth/account')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ password: 'password123' });
+
+    expect(res.status).toBe(200);
+    expect(await TagModel.countDocuments({ owner: userId })).toBe(0);
+    expect(await ContactModel.countDocuments({ userId })).toBe(0);
+    expect(await TagModel.countDocuments({ owner: other.userId })).toBe(1);
+    expect(await ContactModel.countDocuments({ userId: other.userId })).toBe(1);
+  });
+
+  describe('OAuth-only accounts', () => {
+    const createOAuthUser = async () => {
+      const user = await UserModel.create({ email: 'oauth@example.com', googleId: 'g-123' });
+      return user.id as string;
+    };
+    const tokenFor = (userId: string, ageSeconds: number) =>
+      jwt.sign({ userId, iat: Math.floor(Date.now() / 1000) - ageSeconds }, 'test-secret', { expiresIn: '7d' });
+
+    it('can delete with a freshly issued token and no password', async () => {
+      const userId = await createOAuthUser();
+      await TagModel.create({ owner: userId, name: 'x' });
+
+      const res = await request(app)
+        .delete('/auth/account')
+        .set('Authorization', `Bearer ${tokenFor(userId, 30)}`)
+        .send({});
+
+      expect(res.status).toBe(200);
+      expect(await UserModel.findById(userId)).toBeNull();
+      expect(await TagModel.countDocuments({ owner: userId })).toBe(0);
+    });
+
+    it('returns 401 "recent login required" when the token is older than 10 minutes', async () => {
+      const userId = await createOAuthUser();
+
+      const res = await request(app)
+        .delete('/auth/account')
+        .set('Authorization', `Bearer ${tokenFor(userId, 11 * 60)}`)
+        .send({});
+
+      expect(res.status).toBe(401);
+      expect(res.body.error).toBe('recent login required');
+      expect(await UserModel.findById(userId)).not.toBeNull();
+    });
+
+    it('does not let a stale OAuth token bypass by sending an arbitrary password', async () => {
+      const userId = await createOAuthUser();
+      const res = await request(app)
+        .delete('/auth/account')
+        .set('Authorization', `Bearer ${tokenFor(userId, 3600)}`)
+        .send({ password: 'whatever' });
+      expect(res.status).toBe(401);
+      expect(await UserModel.findById(userId)).not.toBeNull();
+    });
+  });
+
+  it('keeps the user (retryable) when data deletion fails part-way', async () => {
+    const { token, userId } = await registerAndLogin('partial@example.com', 'password123');
+    jest.spyOn(TagModel, 'deleteMany').mockImplementationOnce(() => {
+      throw new Error('boom');
+    });
+    jest.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    const res = await request(app)
+      .delete('/auth/account')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ password: 'password123' });
+
+    expect(res.status).toBe(500);
+    expect(await UserModel.findById(userId)).not.toBeNull();
+    jest.restoreAllMocks();
+
+    const retry = await request(app)
+      .delete('/auth/account')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ password: 'password123' });
+    expect(retry.status).toBe(200);
   });
 });

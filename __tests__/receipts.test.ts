@@ -88,7 +88,7 @@ describe('POST /api/receipts/scan', () => {
       .post('/api/receipts/scan')
       .set('Authorization', `Bearer ${authToken}`)
       .attach('image', pdfBuffer, { filename: 'receipt.pdf', contentType: 'application/pdf' });
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(415);
   });
 
   it('rejects oversized file', async () => {

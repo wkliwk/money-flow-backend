@@ -1,24 +1,15 @@
 import { Router, Response } from 'express';
-import multer from 'multer';
 import { parse } from 'csv-parse/sync';
 import Anthropic from '@anthropic-ai/sdk';
 import ExpenseModel from '../models/Expense';
 import { protect, AuthRequest } from '../middleware/auth';
+import { SniffedMime } from '../utils/sniffFileType';
+import { uploadSniffed, uploadCsv, MB, MAX_IMAGE_BYTES, SniffedRequest } from '../middleware/uploadSniff';
 
 const router = Router();
 router.use(protect);
 
-const upload = multer({
-  storage: multer.memoryStorage(),
-  limits: { fileSize: 5 * 1024 * 1024 },
-  fileFilter: (_req, file, cb) => {
-    if (file.mimetype === 'text/csv' || file.originalname.endsWith('.csv')) {
-      cb(null, true);
-    } else {
-      cb(new Error('Only CSV files are accepted'));
-    }
-  },
-});
+const csvUpload = uploadCsv('file', 5 * MB);
 
 function parseAmount(raw: string): number | null {
   const cleaned = raw.replace(/[,$\s]/g, '');
@@ -32,7 +23,7 @@ function parseDate(raw: string): Date | null {
 }
 
 // POST /api/import/expenses
-router.post('/expenses', upload.single('file'), async (req: AuthRequest, res: Response): Promise<void> => {
+router.post('/expenses', ...csvUpload, async (req: AuthRequest, res: Response): Promise<void> => {
   if (!req.file) {
     res.status(400).json({ message: 'No file uploaded' });
     return;
@@ -46,7 +37,8 @@ router.post('/expenses', upload.single('file'), async (req: AuthRequest, res: Re
       trim: true,
     }) as Record<string, string>[];
   } catch (e) {
-    res.status(400).json({ message: 'Failed to parse CSV', detail: String(e) });
+    console.error('import.ts:csv parse failed:', e);
+    res.status(400).json({ message: 'Failed to parse CSV' });
     return;
   }
 
@@ -160,29 +152,17 @@ interface Discrepancy {
   reason: string;
 }
 
-const STATEMENT_MIME_TYPES = [
-  'application/pdf',
-  'image/jpeg',
-  'image/png',
-  'image/heic',
-  'image/heif',
-  'image/webp',
-];
-
-const statementUpload = multer({
-  storage: multer.memoryStorage(),
-  limits: { fileSize: 10 * 1024 * 1024 },
-  fileFilter: (_req, file, cb) => {
-    const ok = STATEMENT_MIME_TYPES.some((m) => file.mimetype === m) ||
-      file.originalname.match(/\.(pdf|jpg|jpeg|png|heic|heif|webp)$/i);
-    if (ok) cb(null, true);
-    else cb(new Error('Only PDF and image files are accepted'));
-  },
+const statementUpload = uploadSniffed({
+  field: 'file',
+  maxBytes: 10 * MB,
+  allowed: ['application/pdf', 'image/jpeg', 'image/png', 'image/webp'],
+  perTypeMaxBytes: { 'image/jpeg': MAX_IMAGE_BYTES, 'image/png': MAX_IMAGE_BYTES, 'image/webp': MAX_IMAGE_BYTES },
+  label: 'PDF, JPEG, PNG and WebP files',
 });
 
 async function extractTransactionsFromFile(
   buffer: Buffer,
-  mimeType: string
+  mimeType: SniffedMime
 ): Promise<StatementTxn[]> {
   const apiKey = process.env.ANTHROPIC_API_KEY;
   if (!apiKey) throw new Error('ANTHROPIC_API_KEY not configured');
@@ -218,7 +198,7 @@ Example output: [{"date":"2026-03-01","description":"Starbucks","amount":45.50,"
       { type: 'text' as const, text: prompt },
     ];
   } else {
-    const imageType = mimeType as 'image/jpeg' | 'image/png' | 'image/webp' | 'image/gif';
+    const imageType = mimeType as 'image/jpeg' | 'image/png' | 'image/webp';
     contentBlock = [
       {
         type: 'image' as const,
@@ -332,7 +312,7 @@ async function reconcile(
 }
 
 // POST /api/import/statement — scan + reconcile (no DB write)
-router.post('/statement', statementUpload.single('file'), async (req: AuthRequest, res: Response): Promise<void> => {
+router.post('/statement', ...statementUpload, async (req: AuthRequest & SniffedRequest, res: Response): Promise<void> => {
   if (!req.file) {
     res.status(400).json({ error: 'No file uploaded' });
     return;
@@ -345,7 +325,7 @@ router.post('/statement', statementUpload.single('file'), async (req: AuthReques
   }
 
   try {
-    const extracted = await extractTransactionsFromFile(req.file.buffer, req.file.mimetype);
+    const extracted = await extractTransactionsFromFile(req.file.buffer, req.sniffedMime as SniffedMime);
     const { matched, missing, discrepancies } = await reconcile(req.userId!, extracted);
     res.json({ extracted, matched, missing, discrepancies });
   } catch (err) {

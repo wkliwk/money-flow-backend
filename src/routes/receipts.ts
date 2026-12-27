@@ -1,7 +1,7 @@
-import { Router, Request, Response, NextFunction } from 'express';
-import multer, { MulterError } from 'multer';
+import { Router, Response } from 'express';
 import Anthropic from '@anthropic-ai/sdk';
 import { protect, AuthRequest } from '../middleware/auth';
+import { uploadSniffed, MAX_IMAGE_BYTES, SniffedRequest } from '../middleware/uploadSniff';
 
 const router = Router();
 router.use(protect);
@@ -21,18 +21,11 @@ function isRateLimited(userId: string): boolean {
   return false;
 }
 
-const ACCEPTED_MIMETYPES = ['image/jpeg', 'image/png', 'image/heic', 'image/heif'];
-
-const upload = multer({
-  storage: multer.memoryStorage(),
-  limits: { fileSize: 10 * 1024 * 1024 },
-  fileFilter: (_req, file, cb) => {
-    if (ACCEPTED_MIMETYPES.includes(file.mimetype) || file.originalname.match(/\.(jpg|jpeg|png|heic|heif)$/i)) {
-      cb(null, true);
-    } else {
-      cb(new Error('Only JPEG, PNG, and HEIC images are accepted'));
-    }
-  },
+const receiptUpload = uploadSniffed({
+  field: 'image',
+  maxBytes: MAX_IMAGE_BYTES,
+  allowed: ['image/jpeg', 'image/png', 'image/webp'],
+  label: 'JPEG, PNG and WebP images',
 });
 
 const CATEGORIES = [
@@ -70,26 +63,7 @@ function computeConfidence(data: {
   return 'low';
 }
 
-function resolveMediaType(mimetype: string): 'image/jpeg' | 'image/png' | 'image/gif' | 'image/webp' {
-  if (mimetype === 'image/png') return 'image/png';
-  // HEIC/HEIF are JPEG-compatible containers — pass as jpeg; Claude will attempt to process
-  return 'image/jpeg';
-}
-
-// POST /api/receipts/scan
-router.post('/scan', (req: Request, res: Response, next: NextFunction) => {
-  upload.single('image')(req, res, (err) => {
-    if (err instanceof MulterError) {
-      res.status(400).json({ error: err.code === 'LIMIT_FILE_SIZE' ? 'File too large. Maximum size is 10MB.' : err.message });
-      return;
-    }
-    if (err) {
-      res.status(400).json({ error: (err as Error).message });
-      return;
-    }
-    next();
-  });
-}, async (req: AuthRequest, res: Response): Promise<void> => {
+router.post('/scan', ...receiptUpload, async (req: AuthRequest & SniffedRequest, res: Response): Promise<void> => {
   if (!req.file) {
     res.status(400).json({ error: 'No image uploaded' });
     return;
@@ -110,7 +84,7 @@ router.post('/scan', (req: Request, res: Response, next: NextFunction) => {
 
   const client = new Anthropic({ apiKey });
   const imageBase64 = req.file.buffer.toString('base64');
-  const mediaType = resolveMediaType(req.file.mimetype);
+  const mediaType = req.sniffedMime as 'image/jpeg' | 'image/png' | 'image/webp';
 
   let rawText: string;
   try {

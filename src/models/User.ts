@@ -21,6 +21,7 @@ export interface IUser extends Document {
   password?: string;
   googleId?: string;
   appleId?: string;
+  emailVerified?: boolean;
   budgets: IBudget[];
   telegramChatId?: string;
   weeklyDigestEnabled: boolean;
@@ -41,6 +42,8 @@ const UserSchema = new mongoose.Schema(
     password: { type: String, minlength: 6 },
     googleId: { type: String, sparse: true },
     appleId: { type: String, sparse: true },
+    // Unset on legacy documents; only `true` counts as verified for account linking.
+    emailVerified: { type: Boolean },
     budgets: {
       type: [
         {

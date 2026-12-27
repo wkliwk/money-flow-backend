@@ -40,9 +40,9 @@ afterEach(async () => {
   mockVerifyIdToken.mockReset();
 });
 
-const mockGooglePayload = (email: string, sub: string) => {
+const mockGooglePayload = (email: string, sub: string, verified: boolean | string | null = true) => {
   mockVerifyIdToken.mockResolvedValue({
-    getPayload: () => ({ email, sub }),
+    getPayload: () => ({ email, sub, email_verified: verified ?? undefined }),
   });
 };
 
@@ -78,23 +78,79 @@ describe('POST /auth/google', () => {
     expect(res.body.token).toBeDefined();
   });
 
-  it('links Google account to existing email/password user', async () => {
+  it('does NOT link Google to an unverified password account (pre-registration takeover)', async () => {
     await request(app)
       .post('/auth/register')
-      .send({ email: 'linkme@example.com', password: 'password123' });
+      .send({ email: 'victim@example.com', password: 'attackerpass' });
 
-    mockGooglePayload('linkme@example.com', 'google-uid-789');
+    mockGooglePayload('victim@example.com', 'victim-google-uid');
 
     const res = await request(app)
       .post('/auth/google')
       .send({ idToken: 'valid-google-token' });
 
-    expect(res.status).toBe(200);
-    expect(res.body.token).toBeDefined();
+    expect(res.status).toBe(409);
+    expect(res.body.token).toBeUndefined();
+    const user = await UserModel.findOne({ email: 'victim@example.com' });
+    expect(user!.googleId).toBeUndefined();
+  });
 
-    const user = await UserModel.findOne({ email: 'linkme@example.com' });
-    expect(user!.googleId).toBe('google-uid-789');
-    expect(user!.password).toBeDefined();
+  it('does NOT link Google to a legacy password account without emailVerified field', async () => {
+    await UserModel.collection.insertOne({ email: 'legacy@example.com', password: 'hash-placeholder' });
+    mockGooglePayload('legacy@example.com', 'legacy-google-uid');
+
+    const res = await request(app).post('/auth/google').send({ idToken: 't' });
+
+    expect(res.status).toBe(409);
+  });
+
+  it('links Google to a password account whose email is verified', async () => {
+    await UserModel.create({ email: 'verified@example.com', password: 'password123', emailVerified: true });
+    mockGooglePayload('verified@example.com', 'verified-google-uid');
+
+    const res = await request(app).post('/auth/google').send({ idToken: 't' });
+
+    expect(res.status).toBe(200);
+    const user = await UserModel.findOne({ email: 'verified@example.com' });
+    expect(user!.googleId).toBe('verified-google-uid');
+  });
+
+  it('links Google to an existing OAuth-only account (no password)', async () => {
+    await UserModel.create({ email: 'oauthonly@example.com', appleId: 'apple-1' });
+    mockGooglePayload('oauthonly@example.com', 'google-for-oauthonly');
+
+    const res = await request(app).post('/auth/google').send({ idToken: 't' });
+
+    expect(res.status).toBe(200);
+    const user = await UserModel.findOne({ email: 'oauthonly@example.com' });
+    expect(user!.googleId).toBe('google-for-oauthonly');
+  });
+
+  it('rejects when email_verified is false with 403 and creates no user', async () => {
+    mockGooglePayload('unverified@example.com', 'uid-unverified', false);
+
+    const res = await request(app).post('/auth/google').send({ idToken: 't' });
+
+    expect(res.status).toBe(403);
+    expect(await UserModel.countDocuments({ email: 'unverified@example.com' })).toBe(0);
+  });
+
+  it('rejects when email_verified is missing with 403', async () => {
+    mockGooglePayload('missing@example.com', 'uid-missing', null);
+
+    const res = await request(app).post('/auth/google').send({ idToken: 't' });
+
+    expect(res.status).toBe(403);
+  });
+
+  it('accepts email_verified as string "true"', async () => {
+    mockGooglePayload('strtrue@example.com', 'uid-strtrue', 'true');
+
+    const res = await request(app).post('/auth/google').send({ idToken: 't' });
+
+    expect(res.status).toBe(200);
+    const user = await UserModel.findOne({ email: 'strtrue@example.com' });
+    expect(user!.emailVerified).toBe(true);
   });
 
   it('rejects missing idToken with 400', async () => {

@@ -1,5 +1,5 @@
 import { Router, Request, Response } from 'express';
-import jwt from 'jsonwebtoken';
+import bcrypt from 'bcryptjs';
 import { body, validationResult } from 'express-validator';
 import rateLimit from 'express-rate-limit';
 import { OAuth2Client } from 'google-auth-library';
@@ -16,6 +16,8 @@ import AlertModel from '../models/Alert';
 import ItemPriceModel from '../models/ItemPrice';
 import FriendshipModel from '../models/Friendship';
 import { protect, AuthRequest } from '../middleware/auth';
+import { signAuthToken } from '../config/jwtConfig';
+import { passwordRule, passwordMaxRule } from '../utils/passwordPolicy';
 
 const router = Router();
 
@@ -51,8 +53,15 @@ export const socialAuthLimiter = rateLimit({
   skip: isTestWithoutRateLimit,
 });
 
-const signToken = (userId: string): string =>
-  jwt.sign({ userId }, process.env.JWT_SECRET as string, { expiresIn: '7d' });
+const signToken = (userId: string, tokenVersion?: number): string =>
+  signAuthToken(userId, tokenVersion ?? 0);
+
+// Used to spend comparable time when the account is missing or has no password hash.
+let dummyHash: string | undefined;
+const getDummyHash = (): string => {
+  dummyHash ??= bcrypt.hashSync('dummy-password-for-timing', 12);
+  return dummyHash;
+};
 
 // POST /auth/register
 router.post(
@@ -60,7 +69,7 @@ router.post(
   registerLimiter,
   [
     body('email').isEmail().normalizeEmail(),
-    body('password').isLength({ min: 6 }),
+    passwordRule('password'),
   ],
   async (req: Request, res: Response) => {
     const errors = validationResult(req);
@@ -72,12 +81,14 @@ router.post(
     try {
       const { email, password } = req.body as { email: string; password: string };
       const existing = await UserModel.findOne({ email });
+      // Deliberate: register returns a session immediately (no email verification
+      // step), so "email in use" must be reported. Mitigated by registerLimiter.
       if (existing) {
         res.status(409).json({ error: 'Email already registered' });
         return;
       }
       const user = await UserModel.create({ email, password });
-      const token = signToken(user.id as string);
+      const token = signToken(user.id as string, user.tokenVersion);
       res.status(201).json({ token });
     } catch (err) {
       console.error('auth.ts:1 failed:', err);
@@ -92,7 +103,7 @@ router.post(
   loginLimiter,
   [
     body('email').isEmail().normalizeEmail(),
-    body('password').notEmpty(),
+    passwordMaxRule('password'),
   ],
   async (req: Request, res: Response) => {
     const errors = validationResult(req);
@@ -104,11 +115,16 @@ router.post(
     try {
       const { email, password } = req.body as { email: string; password: string };
       const user = await UserModel.findOne({ email });
-      if (!user || !(await user.comparePassword(password))) {
+      if (!user?.password) {
+        await bcrypt.compare(password, getDummyHash());
         res.status(401).json({ error: 'Invalid email or password' });
         return;
       }
-      const token = signToken(user.id as string);
+      if (!(await user.comparePassword(password))) {
+        res.status(401).json({ error: 'Invalid email or password' });
+        return;
+      }
+      const token = signToken(user.id as string, user.tokenVersion);
       res.json({ token });
     } catch (err) {
       console.error('auth.ts:2 failed:', err);
@@ -169,7 +185,7 @@ router.post(
         });
       }
 
-      const token = signToken(user.id as string);
+      const token = signToken(user.id as string, user.tokenVersion);
       res.json({ token });
     } catch (err) {
       console.error('auth.ts:3 failed:', err);
@@ -224,7 +240,7 @@ router.post(
         });
       }
 
-      const token = signToken(user.id as string);
+      const token = signToken(user.id as string, user.tokenVersion);
       res.json({ token });
     } catch (err) {
       console.error('auth.ts:4 failed:', err);

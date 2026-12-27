@@ -4,6 +4,7 @@ import express, { Request, Response, NextFunction } from 'express';
 import cors from 'cors';
 import dotenv from 'dotenv';
 import { connectWithRetry, getHealthStatus } from './db';
+import { assertJwtSecret } from './config/jwtConfig';
 import authRoutes from './routes/auth';
 import expenseRoutes from './routes/expenses';
 import budgetRoutes from './routes/budgets';
@@ -110,6 +111,7 @@ app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
 
 // Only connect and start server when not in test environment
 if (process.env.NODE_ENV !== 'test') {
+  assertJwtSecret();
   connectWithRetry(MONGODB_URI)
     .then(() => {
       console.log('Connected to MongoDB');

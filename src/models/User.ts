@@ -19,6 +19,7 @@ export interface IPushNotificationPrefs {
 export interface IUser extends Document {
   email: string;
   password?: string;
+  tokenVersion?: number;
   googleId?: string;
   appleId?: string;
   budgets: IBudget[];
@@ -38,7 +39,8 @@ export interface IUser extends Document {
 const UserSchema = new mongoose.Schema(
   {
     email: { type: String, required: true, unique: true, lowercase: true, trim: true },
-    password: { type: String, minlength: 6 },
+    password: { type: String, minlength: 8 },
+    tokenVersion: { type: Number, default: 0 },
     googleId: { type: String, sparse: true },
     appleId: { type: String, sparse: true },
     budgets: {
@@ -77,6 +79,7 @@ UserSchema.pre('save', async function (next) {
 });
 
 UserSchema.methods.comparePassword = async function (candidate: string): Promise<boolean> {
+  if (!this.password) return false;
   return bcrypt.compare(candidate, this.password);
 };
 

@@ -86,7 +86,7 @@ describe('PATCH /api/users/password', () => {
     expect(res.body.error).toBe('Current password is incorrect');
   });
 
-  it('rejects new password shorter than 6 characters', async () => {
+  it('rejects new password shorter than 8 characters', async () => {
     const user = await UserModel.create({ email: 'user@test.com', password: 'password123' });
     const token = generateToken((user._id as mongoose.Types.ObjectId).toString());
 
@@ -95,7 +95,7 @@ describe('PATCH /api/users/password', () => {
       .set('Authorization', `Bearer ${token}`)
       .send({ currentPassword: 'password123', newPassword: 'short' });
     expect(res.status).toBe(400);
-    expect(res.body.error).toMatch(/6 characters/);
+    expect(res.body.error).toMatch(/8 characters/);
   });
 
   it('rejects missing currentPassword', async () => {

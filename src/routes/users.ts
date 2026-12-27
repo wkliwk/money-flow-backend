@@ -2,6 +2,8 @@ import { Router, Response } from 'express';
 import { body, validationResult } from 'express-validator';
 import UserModel from '../models/User';
 import { protect, AuthRequest } from '../middleware/auth';
+import { signAuthToken } from '../config/jwtConfig';
+import { passwordRule } from '../utils/passwordPolicy';
 
 const router = Router();
 
@@ -109,9 +111,7 @@ router.patch(
     body('currentPassword')
       .notEmpty()
       .withMessage('currentPassword is required'),
-    body('newPassword')
-      .isLength({ min: 6 })
-      .withMessage('newPassword must be at least 6 characters'),
+    passwordRule('newPassword'),
   ],
   async (req: AuthRequest, res: Response) => {
     const errors = validationResult(req);
@@ -144,9 +144,10 @@ router.patch(
       }
 
       user.password = newPassword;
+      user.tokenVersion = (user.tokenVersion ?? 0) + 1;
       await user.save();
 
-      res.json({ message: 'Password updated' });
+      res.json({ message: 'Password updated', token: signAuthToken(user.id as string, user.tokenVersion) });
     } catch (err) {
       console.error('users.ts:4 failed:', err);
       res.status(500).json({ error: 'Failed to update password' });

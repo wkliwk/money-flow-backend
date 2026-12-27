@@ -42,7 +42,7 @@ services:
     environment:
       - PORT=3001
       - MONGODB_URI=mongodb://mongo:27017/money-flow
-      - JWT_SECRET=${JWT_SECRET:-local-dev-secret-change-me}
+      - JWT_SECRET=${JWT_SECRET:?set JWT_SECRET to a random string of at least 32 characters}
       - FRONTEND_URL=${FRONTEND_URL:-http://localhost:3000}
       - NODE_ENV=production
     depends_on:

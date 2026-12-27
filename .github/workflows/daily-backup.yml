@@ -6,6 +6,9 @@ on:
     - cron: "0 3 * * *"
   workflow_dispatch: {}
 
+permissions:
+  contents: read
+
 env:
   BACKUP_RETENTION_DAYS: 30
 
@@ -37,6 +40,19 @@ jobs:
             echo "ERROR: Backup file suspiciously small (${FILESIZE} bytes). Aborting."
             exit 1
           fi
+
+      - name: Encrypt backup (age, if recipient configured)
+        env:
+          BACKUP_AGE_RECIPIENT: ${{ secrets.BACKUP_AGE_RECIPIENT }}
+        run: |
+          if [ -z "${BACKUP_AGE_RECIPIENT}" ]; then
+            echo "::warning::BACKUP_AGE_RECIPIENT not set - uploading UNENCRYPTED backup"
+            exit 0
+          fi
+          sudo apt-get install -y -qq age
+          age -r "${BACKUP_AGE_RECIPIENT}" -o "${BACKUP_FILE}.age" "${BACKUP_FILE}"
+          rm -f "${BACKUP_FILE}"
+          echo "BACKUP_FILE=${BACKUP_FILE}.age" >> $GITHUB_ENV
 
       - name: Upload to Cloudflare R2
         env:

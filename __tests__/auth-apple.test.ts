@@ -38,6 +38,7 @@ describe('POST /auth/apple', () => {
   it('creates new user and returns token for new Apple user', async () => {
     mockVerify.mockResolvedValue({
       email: 'apple@example.com',
+      email_verified: 'true',
       sub: 'apple-uid-123',
     });
 
@@ -61,6 +62,7 @@ describe('POST /auth/apple', () => {
     });
     mockVerify.mockResolvedValue({
       email: 'existing@example.com',
+      email_verified: true,
       sub: 'apple-uid-456',
     });
 
@@ -72,31 +74,58 @@ describe('POST /auth/apple', () => {
     expect(res.body.token).toBeDefined();
   });
 
-  it('links Apple account to existing email/password user', async () => {
+  it('does NOT link Apple to an unverified password account (pre-registration takeover)', async () => {
     await request(app)
       .post('/auth/register')
-      .send({ email: 'linkme@example.com', password: 'password123' });
+      .send({ email: 'victim@example.com', password: 'attackerpass' });
 
     mockVerify.mockResolvedValue({
-      email: 'linkme@example.com',
-      sub: 'apple-uid-789',
+      email: 'victim@example.com',
+      email_verified: 'true',
+      sub: 'victim-apple-uid',
     });
 
-    const res = await request(app)
-      .post('/auth/apple')
-      .send({ idToken: 'valid-apple-token' });
+    const res = await request(app).post('/auth/apple').send({ idToken: 't' });
+
+    expect(res.status).toBe(409);
+    expect(res.body.token).toBeUndefined();
+    const user = await UserModel.findOne({ email: 'victim@example.com' });
+    expect(user!.appleId).toBeUndefined();
+  });
+
+  it('links Apple to a password account whose email is verified', async () => {
+    await UserModel.create({ email: 'verified@example.com', password: 'password123', emailVerified: true });
+    mockVerify.mockResolvedValue({ email: 'verified@example.com', email_verified: true, sub: 'apple-v' });
+
+    const res = await request(app).post('/auth/apple').send({ idToken: 't' });
 
     expect(res.status).toBe(200);
-    expect(res.body.token).toBeDefined();
+    const user = await UserModel.findOne({ email: 'verified@example.com' });
+    expect(user!.appleId).toBe('apple-v');
+  });
 
-    const user = await UserModel.findOne({ email: 'linkme@example.com' });
-    expect(user!.appleId).toBe('apple-uid-789');
-    expect(user!.password).toBeDefined();
+  it('rejects when email_verified is false with 403 and creates no user', async () => {
+    mockVerify.mockResolvedValue({ email: 'unv@example.com', email_verified: 'false', sub: 'apple-unv' });
+
+    const res = await request(app).post('/auth/apple').send({ idToken: 't' });
+
+    expect(res.status).toBe(403);
+    expect(await UserModel.countDocuments({ email: 'unv@example.com' })).toBe(0);
+  });
+
+  it('rejects when email_verified is missing with 403', async () => {
+    mockVerify.mockResolvedValue({ email: 'nov@example.com', sub: 'apple-nov' });
+
+    const res = await request(app).post('/auth/apple').send({ idToken: 't' });
+
+    expect(res.status).toBe(403);
   });
 
   it('handles Apple relay email addresses', async () => {
     mockVerify.mockResolvedValue({
       email: 'abcdef@privaterelay.appleid.com',
+      email_verified: 'true',
+      is_private_email: 'true',
       sub: 'apple-uid-relay',
     });
 

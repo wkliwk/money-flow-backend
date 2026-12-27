@@ -51,6 +51,12 @@ export const socialAuthLimiter = rateLimit({
   skip: isTestWithoutRateLimit,
 });
 
+const isEmailVerifiedClaim = (value: unknown): boolean =>
+  value === true || value === 'true';
+
+const LINK_CONFLICT_MESSAGE =
+  'An account with this email already exists. Sign in with your password first.';
+
 const signToken = (userId: string): string =>
   jwt.sign({ userId }, process.env.JWT_SECRET as string, { expiresIn: '7d' });
 
@@ -76,7 +82,7 @@ router.post(
         res.status(409).json({ error: 'Email already registered' });
         return;
       }
-      const user = await UserModel.create({ email, password });
+      const user = await UserModel.create({ email, password, emailVerified: false });
       const token = signToken(user.id as string);
       res.status(201).json({ token });
     } catch (err) {
@@ -148,25 +154,39 @@ router.post(
         return;
       }
 
+      if (!isEmailVerifiedClaim(payload.email_verified)) {
+        res.status(403).json({ error: 'Email not verified' });
+        return;
+      }
+
       const { email, sub: googleId } = payload;
 
-      // Check if user exists by googleId or email
-      let user = await UserModel.findOne({
-        $or: [{ googleId }, { email: email.toLowerCase() }],
-      });
+      let user = await UserModel.findOne({ googleId });
 
-      if (user) {
-        // Link Google account if not already linked
-        if (!user.googleId) {
-          user.googleId = googleId;
-          await user.save();
+      if (!user) {
+        const byEmail = await UserModel.findOne({ email: email.toLowerCase() });
+        if (byEmail) {
+          // Never attach a social identity to a password account whose email
+          // ownership has not been proven (pre-registration takeover).
+          if (byEmail.password && byEmail.emailVerified !== true) {
+            res.status(409).json({ error: LINK_CONFLICT_MESSAGE });
+            return;
+          }
+          if (byEmail.googleId && byEmail.googleId !== googleId) {
+            res.status(409).json({ error: LINK_CONFLICT_MESSAGE });
+            return;
+          }
+          byEmail.googleId = googleId;
+          byEmail.emailVerified = true;
+          await byEmail.save();
+          user = byEmail;
+        } else {
+          user = await UserModel.create({
+            email: email.toLowerCase(),
+            googleId,
+            emailVerified: true,
+          });
         }
-      } else {
-        // Create new OAuth-only user
-        user = await UserModel.create({
-          email: email.toLowerCase(),
-          googleId,
-        });
       }
 
       const token = signToken(user.id as string);
@@ -208,20 +228,36 @@ router.post(
         return;
       }
 
-      let user = await UserModel.findOne({
-        $or: [{ appleId }, { email: email.toLowerCase() }],
-      });
+      // Apple relay (is_private_email) addresses are valid verified emails.
+      if (!isEmailVerifiedClaim(payload.email_verified)) {
+        res.status(403).json({ error: 'Email not verified' });
+        return;
+      }
 
-      if (user) {
-        if (!user.appleId) {
-          user.appleId = appleId;
-          await user.save();
+      let user = await UserModel.findOne({ appleId });
+
+      if (!user) {
+        const byEmail = await UserModel.findOne({ email: email.toLowerCase() });
+        if (byEmail) {
+          if (byEmail.password && byEmail.emailVerified !== true) {
+            res.status(409).json({ error: LINK_CONFLICT_MESSAGE });
+            return;
+          }
+          if (byEmail.appleId && byEmail.appleId !== appleId) {
+            res.status(409).json({ error: LINK_CONFLICT_MESSAGE });
+            return;
+          }
+          byEmail.appleId = appleId;
+          byEmail.emailVerified = true;
+          await byEmail.save();
+          user = byEmail;
+        } else {
+          user = await UserModel.create({
+            email: email.toLowerCase(),
+            appleId,
+            emailVerified: true,
+          });
         }
-      } else {
-        user = await UserModel.create({
-          email: email.toLowerCase(),
-          appleId,
-        });
       }
 
       const token = signToken(user.id as string);

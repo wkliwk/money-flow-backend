@@ -48,6 +48,14 @@ cp .env.example .env  # edit with your MongoDB URI
 npm run dev            # starts on PORT 3001
 ```
 
+### Reverse proxy / `TRUST_PROXY`
+
+The API runs behind Fly's edge proxy, so the client address comes from `X-Forwarded-For`.
+`TRUST_PROXY` is the number of proxy hops Express trusts (integer 0-10; invalid values stop the
+server at startup). Default: `1` when `NODE_ENV=production`, `0` otherwise. Auth rate limits key
+on `req.ip`; login failures are additionally throttled per email. Set `TRUST_PROXY=0` if the app
+is ever exposed without a proxy, otherwise clients could spoof `X-Forwarded-For`.
+
 ## Scripts
 
 | Command | Description |

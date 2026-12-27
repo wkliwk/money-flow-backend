@@ -1,7 +1,7 @@
 import { Router, Request, Response } from 'express';
 import jwt from 'jsonwebtoken';
 import { body, validationResult } from 'express-validator';
-import rateLimit from 'express-rate-limit';
+import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import { OAuth2Client } from 'google-auth-library';
 import appleSignin from 'apple-signin-auth';
 import UserModel from '../models/User';
@@ -31,6 +31,23 @@ export const loginLimiter = rateLimit({
   legacyHeaders: false,
   message: rateLimitMessage,
   skip: isTestWithoutRateLimit,
+});
+
+// Throttles failed logins per (normalised) email so guessing spread across many IPs is slowed too.
+export const loginEmailLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: rateLimitMessage,
+  skip: isTestWithoutRateLimit,
+  skipSuccessfulRequests: true,
+  keyGenerator: (req) => {
+    const email = (req.body as { email?: unknown } | undefined)?.email;
+    return typeof email === 'string' && email
+      ? `email:${email.trim().toLowerCase()}`
+      : ipKeyGenerator(req.ip ?? '');
+  },
 });
 
 export const registerLimiter = rateLimit({
@@ -94,6 +111,7 @@ router.post(
     body('email').isEmail().normalizeEmail(),
     body('password').notEmpty(),
   ],
+  loginEmailLimiter,
   async (req: Request, res: Response) => {
     const errors = validationResult(req);
     if (!errors.isEmpty()) {

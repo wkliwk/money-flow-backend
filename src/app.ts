@@ -3,6 +3,7 @@ import * as Sentry from '@sentry/node';
 import express, { Request, Response, NextFunction } from 'express';
 import cors from 'cors';
 import dotenv from 'dotenv';
+import { parseTrustProxy } from './config/trustProxy';
 import { connectWithRetry, getHealthStatus } from './db';
 import authRoutes from './routes/auth';
 import expenseRoutes from './routes/expenses';
@@ -38,6 +39,8 @@ import { startMonthlySummaryScheduler } from './jobs/monthlySummary';
 dotenv.config();
 
 const app = express();
+// Fly terminates TLS at its edge proxy; trust that many hops so req.ip is the real client.
+app.set('trust proxy', parseTrustProxy(process.env));
 const PORT = process.env.PORT || 3001;
 const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://localhost:27017/money-flow';
 

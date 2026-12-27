@@ -2,24 +2,10 @@ import { Router, Request, Response, NextFunction } from 'express';
 import multer, { MulterError } from 'multer';
 import Anthropic from '@anthropic-ai/sdk';
 import { protect, AuthRequest } from '../middleware/auth';
+import { enforceQuota } from '../utils/usageLimit';
 
 const router = Router();
 router.use(protect);
-
-// In-memory rate limiter: userId -> timestamps of scans in the last hour
-const scanTimestamps = new Map<string, number[]>();
-const RATE_LIMIT = 10;
-const RATE_WINDOW_MS = 60 * 60 * 1000;
-
-function isRateLimited(userId: string): boolean {
-  const now = Date.now();
-  const cutoff = now - RATE_WINDOW_MS;
-  const times = (scanTimestamps.get(userId) ?? []).filter((t) => t > cutoff);
-  if (times.length >= RATE_LIMIT) return true;
-  times.push(now);
-  scanTimestamps.set(userId, times);
-  return false;
-}
 
 const ACCEPTED_MIMETYPES = ['image/jpeg', 'image/png', 'image/heic', 'image/heif'];
 
@@ -97,10 +83,7 @@ router.post('/scan', (req: Request, res: Response, next: NextFunction) => {
 
   const userId = req.userId!;
 
-  if (isRateLimited(userId)) {
-    res.status(429).json({ error: 'Rate limit exceeded. Maximum 10 scans per hour.' });
-    return;
-  }
+  if (!(await enforceQuota(res, 'receiptScan', userId))) return;
 
   const apiKey = process.env.ANTHROPIC_API_KEY;
   if (!apiKey) {

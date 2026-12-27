@@ -1,6 +1,7 @@
 import { Router, Response } from 'express';
 import { body, validationResult } from 'express-validator';
 import { protect, AuthRequest } from '../middleware/auth';
+import { enforceQuota } from '../utils/usageLimit';
 import { parseTransactionText } from '../utils/parseTransactionText';
 
 const router = Router();
@@ -29,6 +30,8 @@ router.post(
       res.status(400).json({ errors: errors.array() });
       return;
     }
+
+    if (!(await enforceQuota(res, 'textParse', req.userId))) return;
 
     const { text, locale } = req.body as { text: string; locale?: string };
 

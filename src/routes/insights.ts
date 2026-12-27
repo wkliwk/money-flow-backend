@@ -3,6 +3,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import ExpenseModel from '../models/Expense';
 import { WeeklyPulseModel, IWeeklyPulseStats } from '../models/WeeklyPulse';
 import { protect, AuthRequest } from '../middleware/auth';
+import { enforceQuota } from '../utils/usageLimit';
 
 const router = Router();
 router.use(protect);
@@ -166,6 +167,8 @@ router.post('/weekly-pulse/generate', async (req: AuthRequest, res: Response): P
       res.json({ pulse: null, generated: false, reason: 'insufficient_data' });
       return;
     }
+
+    if (!(await enforceQuota(res, 'weeklyPulse', req.userId))) return;
 
     const narrative = await generateNarrative(stats, weekStart);
 

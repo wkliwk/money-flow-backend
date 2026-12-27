@@ -4,6 +4,8 @@ import { parse } from 'csv-parse/sync';
 import Anthropic from '@anthropic-ai/sdk';
 import ExpenseModel from '../models/Expense';
 import { protect, AuthRequest } from '../middleware/auth';
+import { sanitizeText, sanitizeCategory, MAX_DESCRIPTION_LENGTH, MAX_NOTES_LENGTH } from '../utils/sanitizeText';
+import { resolveCategory } from '../utils/categories';
 
 const router = Router();
 router.use(protect);
@@ -55,6 +57,8 @@ router.post('/expenses', upload.single('file'), async (req: AuthRequest, res: Re
   let skipped = 0;
   const errors: { row: number; reason: string }[] = [];
   const toInsert: object[] = [];
+  const userCategories = ((await ExpenseModel.distinct('category', { owner })) as unknown[])
+    .filter((c): c is string => typeof c === 'string' && c.length > 0);
 
   // Normalise header names to lowercase
   const normalize = (r: Record<string, string>): Record<string, string> => {
@@ -68,14 +72,20 @@ router.post('/expenses', upload.single('file'), async (req: AuthRequest, res: Re
     const rowNum = i + 2; // 1-indexed, +1 for header
 
     const dateRaw = row['date'] || row['transaction date'] || row['txn date'] || '';
-    const descRaw = row['description'] || row['memo'] || row['name'] || '';
+    const descRaw = sanitizeText(row['description'] || row['memo'] || row['name'] || '');
     const amountRaw = row['amount'] || row['debit'] || '';
-    const categoryRaw = row['category'] || '';
+    const categoryRaw = sanitizeCategory(row['category'] || '');
     const typeRaw = (row['type'] || '').toLowerCase();
-    const notesRaw = row['notes'] || row['note'] || '';
+    const notesRaw = sanitizeText(row['notes'] || row['note'] || '', true);
 
     if (!dateRaw || !amountRaw) {
       errors.push({ row: rowNum, reason: 'Missing required fields: date, amount' });
+      skipped++;
+      continue;
+    }
+
+    if (descRaw.length > MAX_DESCRIPTION_LENGTH || notesRaw.length > MAX_NOTES_LENGTH) {
+      errors.push({ row: rowNum, reason: `Description (max ${MAX_DESCRIPTION_LENGTH}) or notes (max ${MAX_NOTES_LENGTH}) too long` });
       skipped++;
       continue;
     }
@@ -124,7 +134,7 @@ router.post('/expenses', upload.single('file'), async (req: AuthRequest, res: Re
       description: descRaw,
       amount: absAmount,
       type,
-      category: categoryRaw || 'Other',
+      category: resolveCategory(categoryRaw, userCategories),
       notes: notesRaw || undefined,
     });
     imported++;

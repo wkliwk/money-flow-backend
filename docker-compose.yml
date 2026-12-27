@@ -1,8 +1,10 @@
 services:
   mongo:
     image: mongo:7
+    # Loopback only, and no auth: dev convenience. Never publish this on a server;
+    # for shared hosts set MONGO_INITDB_ROOT_USERNAME/PASSWORD and update MONGODB_URI.
     ports:
-      - "27017:27017"
+      - "127.0.0.1:27017:27017"
     volumes:
       - mongo-data:/data/db
     healthcheck:

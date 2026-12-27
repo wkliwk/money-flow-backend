@@ -2,6 +2,8 @@ import './instrument';
 import * as Sentry from '@sentry/node';
 import express, { Request, Response, NextFunction } from 'express';
 import cors from 'cors';
+import helmet from 'helmet';
+import { timingSafeEqual } from 'crypto';
 import dotenv from 'dotenv';
 import { connectWithRetry, getHealthStatus } from './db';
 import authRoutes from './routes/auth';
@@ -50,6 +52,7 @@ const allowedOrigins = new Set<string>([
     .filter(Boolean),
 ]);
 
+app.use(helmet());
 app.use(cors({
   origin: (origin, cb) => {
     if (!origin || allowedOrigins.has(origin)) return cb(null, true);
@@ -65,7 +68,20 @@ app.get('/health', (_req, res) => {
   res.json({ status: 'ok', version });
 });
 
-app.get('/debug-sentry', (_req, _res) => {
+// Sentry smoke test: never exposed in production; elsewhere requires the jobs API key.
+app.get('/debug-sentry', (req: Request, _res: Response, next: NextFunction) => {
+  const expected = process.env.JOBS_API_KEY;
+  const provided = req.headers['x-api-key'];
+  const authorised =
+    process.env.NODE_ENV !== 'production' &&
+    !!expected &&
+    typeof provided === 'string' &&
+    provided.length === expected.length &&
+    timingSafeEqual(Buffer.from(provided), Buffer.from(expected));
+  if (!authorised) {
+    next();
+    return;
+  }
   throw new Error('Sentry test error — verify capture works');
 });
 

@@ -1,4 +1,5 @@
-import { Router } from 'express';
+import { Router, Request, Response, NextFunction } from 'express';
+import { query, validationResult } from 'express-validator';
 import PDFDocument from 'pdfkit';
 import ExpenseModel from '../models/Expense';
 import { PAYMENT_METHODS } from '../models/Expense';
@@ -7,6 +8,26 @@ import { protect, AuthRequest } from '../middleware/auth';
 const router = Router();
 
 router.use(protect);
+
+const exportQueryValidators = [
+  query('from').optional({ values: 'falsy' }).isString().isISO8601({ strict: true }).withMessage('from must be an ISO 8601 date'),
+  query('to').optional({ values: 'falsy' }).isString().isISO8601({ strict: true }).withMessage('to must be an ISO 8601 date'),
+  query('type').optional({ values: 'falsy' }).isString().isIn(['income', 'expense']).withMessage('type must be income or expense'),
+  query('category').optional({ values: 'falsy' }).isString().isLength({ max: 100 }).withMessage('category must be a string of at most 100 characters'),
+  query('q').optional({ values: 'falsy' }).isString().isLength({ max: 200 }).withMessage('q must be a string of at most 200 characters'),
+  query('paymentMethod').optional({ values: 'falsy' }).isString().isLength({ max: 50 }).withMessage('paymentMethod must be a string'),
+  query('minAmount').optional({ values: 'falsy' }).isString().isFloat().withMessage('minAmount must be a number'),
+  query('maxAmount').optional({ values: 'falsy' }).isString().isFloat().withMessage('maxAmount must be a number'),
+];
+
+const validateExportQuery = (req: Request, res: Response, next: NextFunction): void => {
+  const errors = validationResult(req);
+  if (!errors.isEmpty()) {
+    res.status(400).json({ error: errors.array()[0].msg });
+    return;
+  }
+  next();
+};
 
 interface ExpenseRecord {
   date?: string | Date;
@@ -98,7 +119,7 @@ function escapeCSVCell(value: string): string {
 }
 
 // GET /api/export/csv
-router.get('/csv', async (req: AuthRequest, res) => {
+router.get('/csv', exportQueryValidators, validateExportQuery, async (req: AuthRequest, res: Response) => {
   try {
     const query = req.query as Record<string, string | undefined>;
     const filter = buildExportFilter(req.userId || '', query);
@@ -141,7 +162,7 @@ router.get('/csv', async (req: AuthRequest, res) => {
 });
 
 // GET /api/export/pdf
-router.get('/pdf', async (req: AuthRequest, res) => {
+router.get('/pdf', exportQueryValidators, validateExportQuery, async (req: AuthRequest, res: Response) => {
   try {
     const query = req.query as Record<string, string | undefined>;
     const filter = buildExportFilter(req.userId || '', query);

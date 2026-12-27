@@ -310,7 +310,7 @@ describe('GET /api/export/pdf', () => {
     // With transactions, the PDF should have both a table page and a summary page
     // A multi-page PDF with summary will be larger than a single-page empty one
     const emptyRes = await request(app)
-      .get('/api/export/pdf?type=nonexistent')
+      .get('/api/export/pdf?type=income')
       .set('Authorization', `Bearer ${authToken}`)
       .buffer(true);
     expect(res.body.length).toBeGreaterThan(emptyRes.body.length);

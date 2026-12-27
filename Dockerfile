@@ -13,7 +13,7 @@ CMD ["npx", "nodemon", "--exec", "npx ts-node ./src/app.ts", "--watch", "src", "
 
 # ---- Build ----
 FROM base AS build
-RUN npm install --legacy-peer-deps
+RUN npm ci --legacy-peer-deps
 COPY tsconfig.json ./
 COPY src ./src
 RUN npx tsc
@@ -22,7 +22,8 @@ RUN npx tsc
 FROM node:22-alpine AS prod
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm install --omit=dev --legacy-peer-deps
+RUN npm ci --omit=dev --legacy-peer-deps && npm cache clean --force
 COPY --from=build /app/dist ./dist
+USER node
 EXPOSE 3001
 CMD ["node", "dist/app.js"]

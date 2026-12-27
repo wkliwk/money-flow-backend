@@ -376,7 +376,9 @@
 
 **Acceptance criteria:**
 - [ ] Password change requires current password verification
-- [ ] Account deletion removes: expenses, budgets, goals, tags, accounts, friends, notifications
+- [ ] Account deletion removes every user-keyed collection (expenses, templates, recurring, goals, accounts, net worth, alerts, item prices, tags, contacts, friendships) and then the user; a test fails if a new model with a user/owner field is not covered
+- [ ] Password accounts confirm deletion with their password; OAuth-only accounts need a token issued within the last 10 minutes (otherwise 401 `recent login required`)
+- [ ] A deleted user's JWT is rejected with 401 on every protected route (existence check cached up to 30 s per instance, invalidated on deletion)
 - [ ] Auth rate limit: 5 failed attempts → 15-minute lockout
 
 ---

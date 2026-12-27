@@ -5,17 +5,8 @@ import rateLimit from 'express-rate-limit';
 import { OAuth2Client } from 'google-auth-library';
 import appleSignin from 'apple-signin-auth';
 import UserModel from '../models/User';
-import ExpenseModel from '../models/Expense';
-import TransactionTemplateModel from '../models/TransactionTemplate';
-import RecurringExpenseModel from '../models/RecurringExpense';
-import GoalModel from '../models/Goal';
-import AccountModel from '../models/Account';
-import NetWorthModel from '../models/NetWorth';
-import { WeeklyPulseModel } from '../models/WeeklyPulse';
-import AlertModel from '../models/Alert';
-import ItemPriceModel from '../models/ItemPrice';
-import FriendshipModel from '../models/Friendship';
 import { protect, AuthRequest } from '../middleware/auth';
+import { deleteAccountAndData } from '../utils/accountDeletion';
 
 const router = Router();
 
@@ -242,22 +233,24 @@ export const deleteAccountLimiter = rateLimit({
   skip: isTestWithoutRateLimit,
 });
 
+const RECENT_LOGIN_SECONDS = 10 * 60;
+
 // DELETE /auth/account
 router.delete(
   '/account',
   deleteAccountLimiter,
   protect,
-  [body('password').notEmpty().withMessage('Password is required')],
+  [body('password').optional().isString()],
   async (req: AuthRequest, res: Response) => {
     const errors = validationResult(req);
     if (!errors.isEmpty()) {
-      res.status(400).json({ error: errors.array()[0].msg });
+      res.status(400).json({ error: 'Invalid password' });
       return;
     }
 
     try {
       const userId = req.userId as string;
-      const { password } = req.body as { password: string };
+      const { password } = req.body as { password?: string };
 
       const user = await UserModel.findById(userId);
       if (!user) {
@@ -265,30 +258,27 @@ router.delete(
         return;
       }
 
-      if (!user.password) {
-        res.status(400).json({ error: 'OAuth-only accounts cannot be deleted with password confirmation' });
-        return;
+      if (user.password) {
+        if (!password) {
+          res.status(400).json({ error: 'Password is required' });
+          return;
+        }
+        const isMatch = await user.comparePassword(password);
+        if (!isMatch) {
+          res.status(401).json({ error: 'Incorrect password' });
+          return;
+        }
+      } else {
+        // OAuth-only account: no password to confirm, so require a token from a recent sign-in.
+        const issuedAt = req.tokenIssuedAt;
+        const ageSeconds = issuedAt === undefined ? Infinity : Date.now() / 1000 - issuedAt;
+        if (ageSeconds > RECENT_LOGIN_SECONDS) {
+          res.status(401).json({ error: 'recent login required' });
+          return;
+        }
       }
 
-      const isMatch = await user.comparePassword(password);
-      if (!isMatch) {
-        res.status(401).json({ error: 'Incorrect password' });
-        return;
-      }
-
-      await Promise.all([
-        ExpenseModel.deleteMany({ owner: userId }),
-        TransactionTemplateModel.deleteMany({ owner: userId }),
-        RecurringExpenseModel.deleteMany({ userId }),
-        GoalModel.deleteMany({ userId }),
-        AccountModel.deleteMany({ userId }),
-        NetWorthModel.deleteMany({ userId }),
-        WeeklyPulseModel.deleteMany({ userId }),
-        AlertModel.deleteMany({ userId }),
-        ItemPriceModel.deleteMany({ userId }),
-        FriendshipModel.deleteMany({ $or: [{ requester: userId }, { recipient: userId }] }),
-        UserModel.findByIdAndDelete(userId),
-      ]);
+      await deleteAccountAndData(userId);
 
       res.json({ message: 'Account and all data deleted' });
     } catch (err) {

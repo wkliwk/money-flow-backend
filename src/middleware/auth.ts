@@ -1,7 +1,8 @@
 import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
 
-export interface AuthRequest extends Request {
+// Express 5 types params as string | string[] (wildcards yield arrays); this app only uses named string params.
+export interface AuthRequest extends Request<Record<string, string>> {
   userId?: string;
 }
 

@@ -58,6 +58,12 @@ app.use(cors({
   credentials: true,
 }));
 app.use(express.json());
+// Express 5 leaves req.body undefined when no body is parsed (Express 4 gave {}).
+// Handlers destructure req.body directly, so keep the Express 4 behaviour.
+app.use((req: Request, _res: Response, next: NextFunction) => {
+  if (req.body === undefined) req.body = {};
+  next();
+});
 
 const { version } = require('../package.json') as { version: string };
 
